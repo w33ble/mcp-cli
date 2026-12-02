@@ -10,6 +10,7 @@ import {
   getConnection,
   safeClose,
 } from '../client.js';
+import { processWithConcurrency } from '../concurrency.js';
 import { type McpServersConfig, getServerConfig, listServerNames, loadConfig } from '../config.js';
 import { ErrorCode } from '../errors.js';
 import { formatSearchResults } from '../output.js';
@@ -75,31 +76,6 @@ export function globToRegex(pattern: string): RegExp {
   }
 
   return new RegExp(`^${escaped}$`, 'i');
-}
-
-/**
- * Process items with limited concurrency, preserving order
- */
-async function processWithConcurrency<T, R>(
-  items: T[],
-  processor: (item: T, index: number) => Promise<R>,
-  maxConcurrency: number
-): Promise<R[]> {
-  const results: R[] = [];
-  let currentIndex = 0;
-
-  async function worker(): Promise<void> {
-    while (currentIndex < items.length) {
-      const index = currentIndex++;
-      results[index] = await processor(items[index], index);
-    }
-  }
-
-  // Start workers up to concurrency limit
-  const workers = Array.from({ length: Math.min(maxConcurrency, items.length) }, () => worker());
-
-  await Promise.all(workers);
-  return results;
 }
 
 /**
