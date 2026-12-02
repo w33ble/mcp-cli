@@ -3,7 +3,7 @@ name: mcp-cli
 description: |
   Interface for MCP (Model Context Protocol) servers through the `mcp-cli` command. Use when you need to interact with external tools, APIs, or data sources through MCP servers; run `mcp-cli` to see what is available.
 metadata:
-  version: '1.1.0'
+  version: '1.2.0'
 ---
 
 # MCP-CLI
@@ -14,15 +14,18 @@ When asked to use this skill, run `mcp-cli` first to see which servers and tools
 
 ## Commands
 
-| Command                                         | Output                                                           |
-| ----------------------------------------------- | ---------------------------------------------------------------- |
-| `mcp-cli`                                       | List all servers and tools                                       |
-| `mcp-cli info <server>`                         | Show server tools and parameters                                 |
-| `mcp-cli info <server> <tool>`                  | Get tool JSON schema                                             |
-| `mcp-cli grep "<pattern>"`                      | Search tools by name                                             |
-| `mcp-cli call <server> <tool>`                  | Call tool (reads JSON from stdin if no args)                     |
-| `mcp-cli call <server> <tool> '<json>'`         | Call tool with arguments                                         |
-| `mcp-cli auth <login\|logout\|status> <server>` | Manage OAuth tokens only (see [Authentication](#authentication)) |
+| Command                                         | Output                                                            |
+| ----------------------------------------------- | ----------------------------------------------------------------- |
+| `mcp-cli`                                       | List all servers and tools                                        |
+| `mcp-cli info <server>`                         | Show server tools and parameters                                  |
+| `mcp-cli info <server> <tool>`                  | Get tool JSON schema                                              |
+| `mcp-cli grep "<pattern>"`                      | Search tools by name                                              |
+| `mcp-cli call <server> <tool>`                  | Call tool (reads JSON from stdin if no args)                      |
+| `mcp-cli call <server> <tool> '<json>'`         | Call tool with arguments                                          |
+| `mcp-cli auth <login\|logout\|status> <server>` | Manage OAuth tokens only (see [Authentication](#authentication))  |
+| `mcp-cli skills [server]`                       | List skills servers publish (see [Server skills](#server-skills)) |
+| `mcp-cli skill <server> <name\|uri> [file]`     | Print a skill's `SKILL.md`, or one of its files, verified         |
+| `mcp-cli read <server> <uri>`                   | Print any resource as-is, unverified                              |
 
 **Both formats work:** `<server> <tool>` or `<server>/<tool>`
 
@@ -32,6 +35,16 @@ When asked to use this skill, run `mcp-cli` first to see which servers and tools
 2. **Explore**: `mcp-cli info <server>` → see tools with parameters
 3. **Inspect**: `mcp-cli info <server> <tool>` → get full JSON schema
 4. **Execute**: `mcp-cli call <server> <tool> '<json>'` → run with arguments
+
+## Server skills
+
+Some servers publish skills (MCP Skills extension). `mcp-cli` shows `Skills: N` under those servers. Treat a server skill like a local `SKILL.md`: read it when its description matches the task, then read only the supporting files it points to.
+
+1. **List**: `mcp-cli skills <server>` → name, description, `SKILL.md` URI, file count
+2. **Read**: `mcp-cli skill <server> <name>` → the skill's `SKILL.md`
+3. **Follow links**: a relative link like `references/setup.md` in that `SKILL.md` → `mcp-cli skill <server> <name> references/setup.md`
+
+Every file is checked against the server's digest. Never fall back to `read` to get around `SKILL_VERIFICATION_FAILED`; report it instead. A `dynamic` skill prints with an `unverified` warning. When a name matches several skills (`AMBIGUOUS_SKILL`), pass the `SKILL.md` URI instead. Listings can be partial: a skill URI from elsewhere still works with `skill`.
 
 ## Authentication
 
@@ -153,19 +166,23 @@ The config search order is:
 
 ## Common Errors
 
-| Wrong Command                    | Error              | Fix                                                                  |
-| -------------------------------- | ------------------ | -------------------------------------------------------------------- |
-| `mcp-cli server tool`            | AMBIGUOUS_COMMAND  | Use `call server tool` or `info server tool`                         |
-| `mcp-cli run server tool`        | UNKNOWN_SUBCOMMAND | Use `call` instead of `run`                                          |
-| `mcp-cli list`                   | UNKNOWN_SUBCOMMAND | Use `info` instead of `list`                                         |
-| `mcp-cli call server`            | MISSING_ARGUMENT   | Add tool name                                                        |
-| `mcp-cli call server tool {bad}` | INVALID_JSON       | Use valid JSON with quotes                                           |
-| `mcp-cli info server` (HTTP)     | AUTH_ERROR         | Run `mcp-cli auth login server` and show the URL to the user (above) |
+| Wrong Command                    | Error                     | Fix                                                                         |
+| -------------------------------- | ------------------------- | --------------------------------------------------------------------------- |
+| `mcp-cli server tool`            | AMBIGUOUS_COMMAND         | Use `call server tool` or `info server tool`                                |
+| `mcp-cli run server tool`        | UNKNOWN_SUBCOMMAND        | Use `call` instead of `run`                                                 |
+| `mcp-cli list`                   | UNKNOWN_SUBCOMMAND        | Use `info` instead of `list`                                                |
+| `mcp-cli call server`            | MISSING_ARGUMENT          | Add tool name                                                               |
+| `mcp-cli call server tool {bad}` | INVALID_JSON              | Use valid JSON with quotes                                                  |
+| `mcp-cli info server` (HTTP)     | AUTH_ERROR                | Run `mcp-cli auth login server` and show the URL to the user (above)        |
+| `mcp-cli skill server name`      | AMBIGUOUS_SKILL           | Use the `SKILL.md` URI listed in the error                                  |
+| `mcp-cli skill server name`      | SKILL_NOT_FOUND           | Run `mcp-cli skills server`, or pass the skill's `SKILL.md` URI             |
+| `mcp-cli skill server name`      | SKILLS_NOT_SUPPORTED      | Server publishes no skills; `mcp-cli read server <uri>` reads raw resources |
+| `mcp-cli skill server name`      | SKILL_VERIFICATION_FAILED | Content doesn't match the server's digest; don't use it                     |
 
 ## Exit Codes
 
 - `0`: Success
 - `1`: Client error (bad args, missing config)
-- `2`: Server error (tool failed)
+- `2`: Server error (tool failed, skill verification failed)
 - `3`: Network error
 - `4`: Authentication error (run the OAuth login flow)

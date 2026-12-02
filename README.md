@@ -13,6 +13,7 @@ A lightweight, Bun-based CLI for interacting with [MCP (Model Context Protocol)]
 - ⚡ **Connection Pooling** - Lazy-spawn daemon keeps connections warm (60s idle timeout)
 - � **Tool Filtering** - Allow/disable specific tools per server via config
 - 📋 **Server Instructions** - Display MCP server instructions in output
+- 📚 **Server Skills** - List and read skills a server publishes (MCP Skills extension), verified against the server's digests
 - �💡 **Actionable Errors** - Structured error messages with available servers and recovery suggestions
 
 ![mcp-cli](./comparison.jpeg)
@@ -82,6 +83,11 @@ mcp-cli [options] call <server> <tool> <json> Call tool with JSON arguments
 mcp-cli [options] auth login <server>         Start OAuth login for an HTTP server
 mcp-cli [options] auth status <server>        Check stored OAuth credentials
 mcp-cli [options] auth logout <server>        Remove stored OAuth credentials
+mcp-cli [options] skills [server]             List skills published by servers
+mcp-cli [options] skill <server> <name|uri>   Print a skill's SKILL.md (verified)
+mcp-cli [options] skill <server> <name|uri> <file>
+                                              Print a skill file, relative to the skill root
+mcp-cli [options] read <server> <uri>         Print a resource (unverified)
 ```
 
 **Both formats work:** `info <server> <tool>` or `info <server>/<tool>`
@@ -236,6 +242,43 @@ permission-restricted file fallback under `~/.config/mcp/oauth/`.
 When a server needs authentication, `mcp-cli` and `mcp-cli grep` still list
 tools from every other server and show an `auth required` hint for the
 unauthenticated one. `call` and `info` exit with code 4.
+
+#### Read Server Skills
+
+Servers that implement the MCP Skills extension
+([SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension))
+publish skills as resources. `mcp-cli` shows a `Skills: N` line for those
+servers, and reads skills the same way an agent reads local `SKILL.md` files:
+
+```bash
+# Skills from every server that publishes them
+$ mcp-cli skills
+docs
+  • deploy - How to deploy the docs site
+    skill://deploy/SKILL.md
+
+# One server, with file count and size
+$ mcp-cli skills docs
+docs
+  • deploy - How to deploy the docs site
+    skill://deploy/SKILL.md (3 files, 4.2 KB)
+
+# SKILL.md by name or URI, then a supporting file relative to the skill root
+$ mcp-cli skill docs deploy
+$ mcp-cli skill docs skill://deploy/SKILL.md
+$ mcp-cli skill docs deploy references/setup.md
+```
+
+`skill` checks each file against the server's skill entry: size, sha256 digest,
+that the file is listed, and for `SKILL.md` that its frontmatter matches. A
+mismatch fails with `SKILL_VERIFICATION_FAILED` (exit 2) and prints nothing.
+Skills whose file list is `dynamic` are printed with an `unverified` warning on
+stderr. A name shared by several skills fails with `AMBIGUOUS_SKILL`; use the
+URI. Listings may be partial, so a skill missing from `skills` can still be
+read by its `SKILL.md` URI.
+
+`read <server> <uri>` prints any resource as-is, without verification, on any
+server.
 
 #### Complex Commands
 
@@ -453,6 +496,8 @@ mcp-cli grep "<pattern>"            # Search tools
 mcp-cli call <server> <tool>        # Call tool (stdin auto-detected)
 mcp-cli call <server> <tool> '{}'   # Call with JSON args
 mcp-cli auth login <server>         # Start OAuth login when required
+mcp-cli skills [server]             # List skills servers publish
+mcp-cli skill <server> <name> [file] # Read a skill's SKILL.md or one of its files
 ```
 
 **Both formats work:** `info <server> <tool>` or `info <server>/<tool>`
