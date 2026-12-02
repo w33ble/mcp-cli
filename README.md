@@ -490,9 +490,9 @@ EOF
 
 ### Option 2: Agents Skill
 
-For Code Agents that support Agents Skills, like Gemini CLI, OpenCode or Claude Code. you can use the mcp-cli skill to interface with MCP servers. The Skill is available at [SKILL.md](./SKILL.md)
+For code agents that support Agent Skills, like Gemini CLI, OpenCode or Claude Code, you can use the mcp-cli skill to interface with MCP servers. The skill is at [skills/mcp-cli/SKILL.md](./skills/mcp-cli/SKILL.md).
 
-Create `mcp-cli/SKILL.md` in your skills directory.
+Copy the `skills/mcp-cli/` directory into your agent's skills directory.
 
 ## Architecture
 
