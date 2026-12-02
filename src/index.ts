@@ -9,6 +9,9 @@
  *   mcp-cli grep <pattern>           Search tools by glob pattern
  *   mcp-cli call <server> <tool>     Call tool (reads JSON from stdin if no args)
  *   mcp-cli call <server> <tool> {}  Call tool with JSON args
+ *   mcp-cli skills [server]          List skills published by servers
+ *   mcp-cli skill <server> <name|uri> [file]  Print a verified skill file
+ *   mcp-cli read <server> <uri>      Print a resource (unverified)
  */
 
 import { authCommand } from './commands/auth.js';
@@ -16,6 +19,7 @@ import { callCommand } from './commands/call.js';
 import { grepCommand } from './commands/grep.js';
 import { infoCommand } from './commands/info.js';
 import { listCommand } from './commands/list.js';
+import { readCommand, skillCommand, skillsCommand } from './commands/skills.js';
 import { runDaemonFromArgs } from './daemon.js';
 import {
   ErrorCode,
@@ -29,10 +33,23 @@ import {
 import { VERSION } from './version.js';
 
 interface ParsedArgs {
-  command: 'list' | 'info' | 'grep' | 'call' | 'auth' | 'help' | 'version';
+  command:
+    | 'list'
+    | 'info'
+    | 'grep'
+    | 'call'
+    | 'auth'
+    | 'skills'
+    | 'skill'
+    | 'read'
+    | 'help'
+    | 'version';
   authAction?: 'login' | 'logout' | 'status';
   server?: string;
   tool?: string;
+  skill?: string;
+  file?: string;
+  uri?: string;
   pattern?: string;
   args?: string;
   withDescriptions: boolean;
@@ -269,6 +286,46 @@ function parseArgs(args: string[]): ParsedArgs {
     return result;
   }
 
+  if (firstArg === 'skills') {
+    if (positional.length > 2) {
+      console.error(formatCliError(tooManyArgumentsError('skills', positional.length - 1, 1)));
+      process.exit(ErrorCode.CLIENT_ERROR);
+    }
+    result.command = 'skills';
+    result.server = positional[1];
+    return result;
+  }
+
+  if (firstArg === 'skill') {
+    if (positional.length < 3) {
+      const missing = positional.length < 2 ? 'server and skill' : 'skill';
+      console.error(formatCliError(missingArgumentError('skill', missing)));
+      process.exit(ErrorCode.CLIENT_ERROR);
+    }
+    if (positional.length > 4) {
+      console.error(formatCliError(tooManyArgumentsError('skill', positional.length - 1, 3)));
+      process.exit(ErrorCode.CLIENT_ERROR);
+    }
+    result.command = 'skill';
+    [, result.server, result.skill, result.file] = positional;
+    return result;
+  }
+
+  if (firstArg === 'read') {
+    if (positional.length < 3) {
+      const missing = positional.length < 2 ? 'server and uri' : 'uri';
+      console.error(formatCliError(missingArgumentError('read', missing)));
+      process.exit(ErrorCode.CLIENT_ERROR);
+    }
+    if (positional.length > 3) {
+      console.error(formatCliError(tooManyArgumentsError('read', positional.length - 1, 2)));
+      process.exit(ErrorCode.CLIENT_ERROR);
+    }
+    result.command = 'read';
+    [, result.server, result.uri] = positional;
+    return result;
+  }
+
   // =========================================================================
   // Check for unknown subcommand (common aliases)
   // =========================================================================
@@ -333,6 +390,11 @@ Usage:
   mcp-cli [options] grep <pattern>               Search tools by glob pattern
   mcp-cli [options] call <server> <tool>         Call tool (reads JSON from stdin if no args)
   mcp-cli [options] call <server> <tool> <json>  Call tool with JSON arguments
+  mcp-cli [options] skills [server]              List skills published by servers
+  mcp-cli [options] skill <server> <name|uri>    Print a skill's SKILL.md (verified)
+  mcp-cli [options] skill <server> <name|uri> <file>
+                                                 Print a skill file, relative to the skill root
+  mcp-cli [options] read <server> <uri>          Print a resource (unverified)
   mcp-cli [options] auth <login|logout|status> <server>
 
 Formats (both work):
@@ -348,8 +410,9 @@ Options:
   -c, --config <path>      Path to mcp_servers.json config file
 
 Output:
-  mcp-cli/info/grep        Human-readable text to stdout
+  mcp-cli/info/grep/skills Human-readable text to stdout
   call                     Raw JSON to stdout (for piping)
+  skill/read               Raw file content to stdout
   Errors                   Always to stderr
 
 Examples:
@@ -360,6 +423,8 @@ Examples:
   mcp-cli info filesystem read_file              # Show tool schema
   mcp-cli call filesystem read_file '{}'         # Call tool
   cat input.json | mcp-cli call server tool      # Read from stdin (no '-' needed)
+  mcp-cli skills docs                            # List a server's skills
+  mcp-cli skill docs deploy references/setup.md  # Read a skill's supporting file
 
 Environment Variables:
   MCP_NO_DAEMON=1        Disable connection caching (force fresh connections)
@@ -432,6 +497,27 @@ async function main(): Promise<void> {
     case 'auth':
       if (args.authAction && args.server) {
         await authCommand(args.authAction, args.server, args.configPath);
+      }
+      break;
+
+    case 'skills':
+      await skillsCommand({ server: args.server, configPath: args.configPath });
+      break;
+
+    case 'skill':
+      if (args.server && args.skill) {
+        await skillCommand({
+          server: args.server,
+          skill: args.skill,
+          file: args.file,
+          configPath: args.configPath,
+        });
+      }
+      break;
+
+    case 'read':
+      if (args.server && args.uri) {
+        await readCommand({ server: args.server, uri: args.uri, configPath: args.configPath });
       }
       break;
   }

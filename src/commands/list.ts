@@ -10,6 +10,7 @@ import {
   getConnection,
   safeClose,
 } from '../client.js';
+import { processWithConcurrency } from '../concurrency.js';
 import { type McpServersConfig, getServerConfig, listServerNames, loadConfig } from '../config.js';
 import { ErrorCode } from '../errors.js';
 import { formatServerList } from '../output.js';
@@ -23,34 +24,10 @@ interface ServerWithTools {
   name: string;
   tools: ToolInfo[];
   instructions?: string;
+  /** Set only for servers that advertise the skills extension */
+  skillCount?: number;
   error?: string;
   errorCode?: ErrorCode;
-}
-
-/**
- * Process items with limited concurrency, preserving order
- * Uses a worker pool pattern where each worker grabs the next item from a shared index
- */
-async function processWithConcurrency<T, R>(
-  items: T[],
-  processor: (item: T, index: number) => Promise<R>,
-  maxConcurrency: number
-): Promise<R[]> {
-  const results: R[] = [];
-  let currentIndex = 0;
-
-  async function worker(): Promise<void> {
-    while (currentIndex < items.length) {
-      const index = currentIndex++;
-      results[index] = await processor(items[index], index);
-    }
-  }
-
-  // Start workers up to concurrency limit
-  const workers = Array.from({ length: Math.min(maxConcurrency, items.length) }, () => worker());
-
-  await Promise.all(workers);
-  return results;
 }
 
 /**
@@ -67,8 +44,9 @@ async function fetchServerTools(
 
     const tools = await connection.listTools();
     const instructions = await connection.getInstructions();
+    const skillCount = await countSkills(serverName, connection);
     debug(`${serverName}: loaded ${tools.length} tools`);
-    return { name: serverName, tools, instructions };
+    return { name: serverName, tools, instructions, skillCount };
   } catch (error) {
     const errorMsg = (error as Error).message;
     debug(`${serverName}: connection failed - ${errorMsg}`);
@@ -82,6 +60,22 @@ async function fetchServerTools(
     if (connection) {
       await safeClose(connection.close);
     }
+  }
+}
+
+/**
+ * Listed skill count; metadata only, no skill content is fetched
+ */
+async function countSkills(
+  serverName: string,
+  connection: McpConnection
+): Promise<number | undefined> {
+  try {
+    const catalog = await connection.listSkills();
+    return catalog.supported ? catalog.skills.length : undefined;
+  } catch (error) {
+    debug(`${serverName}: skills/list failed - ${(error as Error).message}`);
+    return undefined;
   }
 }
 
@@ -122,6 +116,7 @@ export async function listCommand(options: ListOptions): Promise<void> {
   const displayServers = servers.map((s) => ({
     name: s.name,
     instructions: s.instructions,
+    skillCount: s.skillCount,
     tools: s.error
       ? [
           {

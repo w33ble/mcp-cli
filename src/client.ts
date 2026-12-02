@@ -20,11 +20,26 @@ import {
   isHttpServer,
   isToolAllowed,
 } from './config.js';
-import { cleanupOrphanedDaemons, getDaemonConnection } from './daemon-client.js';
+import {
+  DaemonRequestUnsupportedError,
+  cleanupOrphanedDaemons,
+  getDaemonConnection,
+} from './daemon-client.js';
 import {
   createNonInteractiveOAuthProvider,
   normalizeMissingOAuthCredentialsError,
 } from './oauth.js';
+import {
+  type FileContent,
+  type Skill,
+  type SkillCatalog,
+  type SkillFileContent,
+  type SkillLookup,
+  getSkill,
+  listSkills,
+  readResource,
+  readSkillFile,
+} from './skills.js';
 import { VERSION } from './version.js';
 
 // Re-export config utilities for convenience
@@ -42,6 +57,10 @@ export interface McpConnection {
   listTools: () => Promise<ToolInfo[]>;
   callTool: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
   getInstructions: () => Promise<string | undefined>;
+  listSkills: () => Promise<SkillCatalog>;
+  getSkill: (uri: string) => Promise<SkillLookup>;
+  readSkillFile: (skill: Skill, ref?: string) => Promise<SkillFileContent>;
+  readResource: (uri: string) => Promise<FileContent[]>;
   close: () => Promise<void>;
   isDaemon: boolean;
 }
@@ -444,6 +463,23 @@ export async function getConnection(
       const daemonConn = await getDaemonConnection(serverName, config, configPath);
       if (daemonConn) {
         debug(`Using daemon connection for ${serverName}`);
+
+        // A daemon from an older build rejects newer request types; serve those directly
+        let direct: Promise<ConnectedClient> | undefined;
+        const viaDaemon = async <T>(
+          fromDaemon: () => Promise<T>,
+          fromClient: (client: Client) => Promise<T>
+        ): Promise<T> => {
+          try {
+            return await fromDaemon();
+          } catch (error) {
+            if (!(error instanceof DaemonRequestUnsupportedError)) throw error;
+            debug(`Daemon for ${serverName} is outdated (${error.message}), using direct`);
+            direct ??= connectToServer(serverName, config, configPath);
+            return fromClient((await direct).client);
+          }
+        };
+
         return {
           async listTools(): Promise<ToolInfo[]> {
             const data = await daemonConn.listTools();
@@ -461,8 +497,28 @@ export async function getConnection(
           async getInstructions(): Promise<string | undefined> {
             return daemonConn.getInstructions();
           },
+          listSkills: () => viaDaemon(() => daemonConn.listSkills(), listSkills),
+          getSkill: (uri) =>
+            viaDaemon(
+              () => daemonConn.getSkill(uri),
+              (client) => getSkill(client, uri)
+            ),
+          readSkillFile: (skill, ref) =>
+            viaDaemon(
+              () => daemonConn.readSkillFile(skill, ref),
+              (client) => readSkillFile(client, skill, ref)
+            ),
+          readResource: (uri) =>
+            viaDaemon(
+              () => daemonConn.readResource(uri),
+              (client) => readResource(client, uri)
+            ),
           async close(): Promise<void> {
             await daemonConn.close();
+            await direct?.then(
+              (connected) => safeClose(connected.close),
+              () => undefined
+            );
           },
           isDaemon: true,
         };
@@ -494,6 +550,10 @@ export async function getConnection(
     async getInstructions(): Promise<string | undefined> {
       return client.getInstructions();
     },
+    listSkills: () => listSkills(client),
+    getSkill: (uri) => getSkill(client, uri),
+    readSkillFile: (skill, ref) => readSkillFile(client, skill, ref),
+    readResource: (uri) => readResource(client, uri),
     async close(): Promise<void> {
       await close();
     },

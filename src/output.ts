@@ -5,6 +5,7 @@
 import type { ToolInfo } from './client.js';
 import type { ServerConfig } from './config.js';
 import { isHttpServer } from './config.js';
+import type { Skill } from './skills.js';
 
 // ANSI color codes
 const colors = {
@@ -37,7 +38,7 @@ function color(text: string, colorCode: string): string {
  * Format server list for display
  */
 export function formatServerList(
-  servers: Array<{ name: string; tools: ToolInfo[]; instructions?: string }>,
+  servers: Array<{ name: string; tools: ToolInfo[]; instructions?: string; skillCount?: number }>,
   withDescriptions: boolean
 ): string {
   const lines: string[] = [];
@@ -51,6 +52,12 @@ export function formatServerList(
       const firstLine = instructionLines[0].slice(0, 100);
       const suffix = instructionLines.length > 1 || instructionLines[0].length > 100 ? '...' : '';
       lines.push(`  ${color(`Instructions: ${firstLine}${suffix}`, colors.dim)}`);
+    }
+
+    if (server.skillCount !== undefined) {
+      lines.push(
+        `  ${color(`Skills: ${server.skillCount} (mcp-cli skills ${server.name})`, colors.dim)}`
+      );
     }
 
     for (const tool of server.tools) {
@@ -85,6 +92,49 @@ export function formatSearchResults(results: Array<{ server: string; tool: ToolI
   }
 
   return lines.join('\n');
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatSkillFiles(skill: Skill): string {
+  if (skill.resources === 'dynamic') return 'dynamic';
+
+  const count = skill.resources.length;
+  const size = skill.resources.reduce((total, resource) => total + resource.size, 0);
+  return `${count} ${count === 1 ? 'file' : 'files'}, ${formatBytes(size)}`;
+}
+
+/**
+ * Format skills grouped by server; `withFiles` adds file count and total size
+ */
+export function formatSkillList(
+  servers: Array<{ name: string; skills: Skill[] }>,
+  withFiles: boolean
+): string {
+  const lines: string[] = [];
+
+  for (const server of servers) {
+    lines.push(color(server.name, colors.bold + colors.cyan));
+
+    if (server.skills.length === 0) {
+      lines.push(`  ${color('(no skills listed)', colors.dim)}`);
+    }
+
+    for (const skill of server.skills) {
+      const description = skill.frontmatter.description.replace(/\s+/g, ' ').trim();
+      const files = withFiles ? ` (${formatSkillFiles(skill)})` : '';
+      lines.push(`  • ${color(skill.frontmatter.name, colors.green)} - ${description}`);
+      lines.push(`    ${color(`${skill.uri}${files}`, colors.dim)}`);
+    }
+
+    lines.push('');
+  }
+
+  return lines.join('\n').trimEnd();
 }
 
 /**

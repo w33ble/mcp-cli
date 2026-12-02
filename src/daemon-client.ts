@@ -18,6 +18,7 @@ import {
   getTimeoutMs,
 } from './config.js';
 import {
+  type DaemonError,
   type DaemonRequest,
   type DaemonResponse,
   isProcessRunning,
@@ -29,9 +30,30 @@ import {
   removeSocketFile,
   writeMessage,
 } from './daemon.js';
+import {
+  type FileContent,
+  type Skill,
+  type SkillCatalog,
+  type SkillFileContent,
+  type SkillLookup,
+  fromVerificationDetails,
+} from './skills.js';
 
-export function daemonResponseError(error?: { code: string; message: string }): Error {
-  const result = new Error(error?.message ?? 'Daemon request failed');
+/**
+ * A daemon from an older mcp-cli build that doesn't know the request type
+ */
+export class DaemonRequestUnsupportedError extends Error {}
+
+export function daemonResponseError(error?: DaemonError): Error {
+  const message = error?.message ?? 'Daemon request failed';
+  if (error?.code === 'UNKNOWN_TYPE') {
+    return new DaemonRequestUnsupportedError(message);
+  }
+  if (error?.verification) {
+    return fromVerificationDetails(message, error.verification);
+  }
+
+  const result = new Error(message);
   const code = Number(error?.code);
   if (Number.isInteger(code)) {
     (result as Error & { code: number }).code = code;
@@ -51,6 +73,10 @@ export interface DaemonConnection {
   listTools: () => Promise<unknown>;
   callTool: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
   getInstructions: () => Promise<string | undefined>;
+  listSkills: () => Promise<SkillCatalog>;
+  getSkill: (uri: string) => Promise<SkillLookup>;
+  readSkillFile: (skill: Skill, ref?: string) => Promise<SkillFileContent>;
+  readResource: (uri: string) => Promise<FileContent[]>;
   close: () => Promise<void>;
 }
 
@@ -314,61 +340,30 @@ export async function getDaemonConnection(
   debug(`[daemon-client] Connected to daemon for ${serverName}`);
 
   // Return connection interface
+  const send = async (request: Omit<DaemonRequest, 'id'>): Promise<unknown> => {
+    const response = await sendRequest(
+      socketPath,
+      { id: generateRequestId(), ...request },
+      getTimeoutMs()
+    );
+
+    if (!response.success) {
+      throw daemonResponseError(response.error);
+    }
+
+    return response.data;
+  };
+
   return {
     serverName,
-
-    async listTools(): Promise<unknown> {
-      const response = await sendRequest(
-        socketPath,
-        {
-          id: generateRequestId(),
-          type: 'listTools',
-        },
-        getTimeoutMs()
-      );
-
-      if (!response.success) {
-        throw daemonResponseError(response.error);
-      }
-
-      return response.data;
-    },
-
-    async callTool(toolName: string, args: Record<string, unknown>): Promise<unknown> {
-      const response = await sendRequest(
-        socketPath,
-        {
-          id: generateRequestId(),
-          type: 'callTool',
-          toolName,
-          args,
-        },
-        getTimeoutMs()
-      );
-
-      if (!response.success) {
-        throw daemonResponseError(response.error);
-      }
-
-      return response.data;
-    },
-
-    async getInstructions(): Promise<string | undefined> {
-      const response = await sendRequest(
-        socketPath,
-        {
-          id: generateRequestId(),
-          type: 'getInstructions',
-        },
-        getTimeoutMs()
-      );
-
-      if (!response.success) {
-        throw daemonResponseError(response.error);
-      }
-
-      return response.data as string | undefined;
-    },
+    listTools: () => send({ type: 'listTools' }),
+    callTool: (toolName, args) => send({ type: 'callTool', toolName, args }),
+    getInstructions: async () => (await send({ type: 'getInstructions' })) as string | undefined,
+    listSkills: async () => (await send({ type: 'listSkills' })) as SkillCatalog,
+    getSkill: async (uri) => (await send({ type: 'getSkill', uri })) as SkillLookup,
+    readSkillFile: async (skill, ref) =>
+      (await send({ type: 'readSkillFile', skill, ref })) as SkillFileContent,
+    readResource: async (uri) => (await send({ type: 'readResource', uri })) as FileContent[],
 
     async close(): Promise<void> {
       // Just disconnect, don't tell daemon to close (let it idle timeout)

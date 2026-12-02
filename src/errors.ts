@@ -199,6 +199,71 @@ export function toolDisabledError(toolName: string, serverName: string): CliErro
 }
 
 // ============================================================================
+// Skill Errors
+// ============================================================================
+
+export function skillsNotSupportedError(serverName: string): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'SKILLS_NOT_SUPPORTED',
+    message: `Server "${serverName}" does not advertise the skills extension`,
+    suggestion: `Read the resource without verification: mcp-cli read ${serverName} <uri>`,
+  };
+}
+
+export function skillNotFoundError(
+  skill: string,
+  serverName: string,
+  available: string[]
+): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'SKILL_NOT_FOUND',
+    message: `Skill "${skill}" not found in server "${serverName}"`,
+    details: available.length > 0 ? `Listed skills: ${available.join(', ')}` : undefined,
+    suggestion: `Run 'mcp-cli skills ${serverName}' to list skills; unlisted skills can be read by their SKILL.md URI`,
+  };
+}
+
+export function ambiguousSkillError(name: string, serverName: string, uris: string[]): CliError {
+  return {
+    code: ErrorCode.CLIENT_ERROR,
+    type: 'AMBIGUOUS_SKILL',
+    message: `Skill name "${name}" matches ${uris.length} skills in server "${serverName}"`,
+    details: `Matching URIs: ${uris.join(', ')}`,
+    suggestion: `Use the URI instead: mcp-cli skill ${serverName} <uri>`,
+  };
+}
+
+export function skillVerificationError(serverName: string, cause: string): CliError {
+  return {
+    code: ErrorCode.SERVER_ERROR,
+    type: 'SKILL_VERIFICATION_FAILED',
+    message: `Skill content from server "${serverName}" failed verification`,
+    details: cause,
+    suggestion: 'Do not use this content; the server sent a file that differs from its skill entry',
+  };
+}
+
+export function skillsListError(serverName: string, cause: string): CliError {
+  return {
+    code: ErrorCode.SERVER_ERROR,
+    type: 'SKILLS_LIST_FAILED',
+    message: `Failed to list skills from server "${serverName}"`,
+    details: cause,
+  };
+}
+
+export function resourceReadError(serverName: string, uri: string, cause: string): CliError {
+  return {
+    code: ErrorCode.SERVER_ERROR,
+    type: 'RESOURCE_READ_FAILED',
+    message: `Failed to read "${uri}" from server "${serverName}"`,
+    details: cause,
+  };
+}
+
+// ============================================================================
 // Argument Errors
 // ============================================================================
 
@@ -274,6 +339,12 @@ export function missingArgumentError(command: string, argument: string): CliErro
     case '-c/--config':
       suggestion = `Use 'mcp-cli -c /path/to/mcp_servers.json'`;
       break;
+    case 'skill':
+      suggestion = `Use 'mcp-cli skill <server> <name|uri> [file]'`;
+      break;
+    case 'read':
+      suggestion = `Use 'mcp-cli read <server> <uri>'`;
+      break;
     default:
       suggestion = `Run 'mcp-cli --help' for usage examples`;
   }
@@ -331,7 +402,7 @@ export function unknownSubcommandError(subcommand: string): CliError {
   };
 
   const suggested = suggestions[subcommand.toLowerCase()];
-  const validCommands = 'info, grep, call';
+  const validCommands = 'info, grep, call, skills, skill, read, auth';
 
   return {
     code: ErrorCode.CLIENT_ERROR,

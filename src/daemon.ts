@@ -17,6 +17,16 @@ import {
   ensureSocketDir,
   getSocketPath,
 } from './config.js';
+import {
+  type Skill,
+  type SkillVerificationDetails,
+  getSkill,
+  isSkillVerificationError,
+  listSkills,
+  readResource,
+  readSkillFile,
+  toVerificationDetails,
+} from './skills.js';
 
 // ============================================================================
 // Types
@@ -24,16 +34,34 @@ import {
 
 export interface DaemonRequest {
   id: string;
-  type: 'listTools' | 'callTool' | 'ping' | 'close' | 'getInstructions';
+  type:
+    | 'listTools'
+    | 'callTool'
+    | 'ping'
+    | 'close'
+    | 'getInstructions'
+    | 'listSkills'
+    | 'getSkill'
+    | 'readSkillFile'
+    | 'readResource';
   toolName?: string;
   args?: Record<string, unknown>;
+  uri?: string;
+  skill?: Skill;
+  ref?: string;
+}
+
+export interface DaemonError {
+  code: string;
+  message: string;
+  verification?: SkillVerificationDetails;
 }
 
 export interface DaemonResponse {
   id: string;
   success: boolean;
   data?: unknown;
-  error?: { code: string; message: string };
+  error?: DaemonError;
 }
 
 // ============================================================================
@@ -360,6 +388,37 @@ export async function runDaemon(
           return { id: request.id, success: true, data: instructions };
         }
 
+        case 'listSkills':
+          return { id: request.id, success: true, data: await listSkills(mcpClient.client) };
+
+        case 'getSkill':
+        case 'readResource': {
+          if (!request.uri) {
+            return {
+              id: request.id,
+              success: false,
+              error: { code: 'MISSING_URI', message: 'uri required' },
+            };
+          }
+          const data =
+            request.type === 'getSkill'
+              ? await getSkill(mcpClient.client, request.uri)
+              : await readResource(mcpClient.client, request.uri);
+          return { id: request.id, success: true, data };
+        }
+
+        case 'readSkillFile': {
+          if (!request.skill) {
+            return {
+              id: request.id,
+              success: false,
+              error: { code: 'MISSING_SKILL', message: 'skill required' },
+            };
+          }
+          const file = await readSkillFile(mcpClient.client, request.skill, request.ref);
+          return { id: request.id, success: true, data: file };
+        }
+
         case 'close':
           // Graceful shutdown requested
           setTimeout(async () => {
@@ -380,6 +439,17 @@ export async function runDaemon(
       }
     } catch (error) {
       const err = error as Error;
+      if (isSkillVerificationError(error)) {
+        return {
+          id: request.id,
+          success: false,
+          error: {
+            code: 'SKILL_VERIFICATION_FAILED',
+            message: err.message,
+            verification: toVerificationDetails(error),
+          },
+        };
+      }
       return {
         id: request.id,
         success: false,
