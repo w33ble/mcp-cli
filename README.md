@@ -259,6 +259,10 @@ source, sign builds with a stable local identity so "Always Allow" sticks:
 bun run sign:setup   # once: creates the "mcp-cli local" code-signing identity
 bun run build
 bun run sign         # signs dist/mcp-cli
+
+# Replace the installed binary with a new file; copying over it in place makes
+# macOS kill the new binary on launch (it checks the old signature it cached)
+cp dist/mcp-cli ~/.local/bin/mcp-cli.new && mv ~/.local/bin/mcp-cli.new ~/.local/bin/mcp-cli
 ```
 
 The first run of a newly signed binary prompts once more; choose "Always Allow"
