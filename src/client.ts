@@ -29,6 +29,7 @@ import {
   createNonInteractiveOAuthProvider,
   normalizeMissingOAuthCredentialsError,
 } from './oauth.js';
+import { withServerName } from './sdk-warnings.js';
 import {
   type FileContent,
   type Skill,
@@ -348,6 +349,24 @@ export function createConfiguredFetch(
   };
 }
 
+/** Every SDK auth flow (initial connect or a 401 mid-session) starts inside start() or send(). */
+class NamedHttpTransport extends StreamableHTTPClientTransport {
+  constructor(
+    private readonly serverName: string,
+    ...args: ConstructorParameters<typeof StreamableHTTPClientTransport>
+  ) {
+    super(...args);
+  }
+
+  override start(): Promise<void> {
+    return withServerName(this.serverName, () => super.start());
+  }
+
+  override send(...args: Parameters<StreamableHTTPClientTransport['send']>): Promise<void> {
+    return withServerName(this.serverName, () => super.send(...args));
+  }
+}
+
 async function createHttpTransport(
   serverName: string,
   config: HttpServerConfig,
@@ -360,7 +379,7 @@ async function createHttpTransport(
   const authProvider = await createNonInteractiveOAuthProvider(serverName, config, configPath);
 
   return {
-    transport: new StreamableHTTPClientTransport(url, {
+    transport: new NamedHttpTransport(serverName, url, {
       fetch: createConfiguredFetch(url, config.headers),
       authProvider,
     }),

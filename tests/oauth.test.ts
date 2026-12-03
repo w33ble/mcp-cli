@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { SdkErrorCode, SdkHttpError } from '@modelcontextprotocol/client';
+import { $ } from 'bun';
 
 import { createConfiguredFetch } from '../src/client';
 import { ErrorCode } from '../src/errors';
@@ -256,6 +257,79 @@ describe('OAuth', () => {
       expect(requests[1].headers.get('Authorization')).toBeNull();
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('OAuth token refresh', () => {
+  test('names the server when the SDK reports a rejected refresh', async () => {
+    const as = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url);
+        const base = url.origin;
+        if (url.pathname === '/mcp') return new Response('Unauthorized', { status: 401 });
+        if (url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
+          return Response.json({ resource: `${base}/mcp`, authorization_servers: [base] });
+        }
+        if (url.pathname.startsWith('/.well-known/oauth-authorization-server')) {
+          return Response.json({
+            issuer: base,
+            authorization_endpoint: `${base}/authorize`,
+            token_endpoint: `${base}/token`,
+            response_types_supported: ['code'],
+            code_challenge_methods_supported: ['S256'],
+          });
+        }
+        if (url.pathname === '/token') {
+          return new Response('Upstream token expired', { status: 401 });
+        }
+        return new Response('Not found', { status: 404 });
+      },
+    });
+    const base = `http://127.0.0.1:${as.port}`;
+    const server = { url: `${base}/mcp` };
+    const configDir = await mkdtemp(join(tmpdir(), 'mcp-cli-refresh-'));
+    const configPath = join(configDir, 'mcp_servers.json');
+    const file = join(
+      homedir(),
+      '.config',
+      'mcp',
+      'oauth',
+      `${getOAuthIdentity(configPath, 'expired', server)}.json`
+    );
+
+    try {
+      await writeFile(configPath, JSON.stringify({ mcpServers: { expired: server } }));
+      await mkdir(join(homedir(), '.config', 'mcp', 'oauth'), { recursive: true });
+      await writeFile(
+        file,
+        JSON.stringify({
+          // Issuer stamps matching the AS keep the SDK from re-saving before the refresh
+          clientInformation: {
+            client_id: 'client-id',
+            redirect_uris: ['http://127.0.0.1:43821/oauth/callback'],
+            issuer: base,
+          },
+          tokens: { access_token: 'old', token_type: 'bearer', refresh_token: 'old', issuer: base },
+        })
+      );
+
+      const cli = join(import.meta.dir, '..', 'src', 'index.ts');
+      const result =
+        await $`MCP_NO_DAEMON=1 MCP_MAX_RETRIES=0 bun run ${cli} -c ${configPath} info expired`
+          .quiet()
+          .nothrow();
+
+      expect(result.exitCode).toBe(ErrorCode.AUTH_ERROR);
+      expect(result.stderr.toString()).toContain(
+        '[mcp-sdk:expired] Could not refresh OAuth tokens'
+      );
+    } finally {
+      as.stop(true);
+      await rm(file, { force: true });
+      await rm(configDir, { recursive: true, force: true });
     }
   });
 });
