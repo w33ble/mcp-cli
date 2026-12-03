@@ -34,6 +34,8 @@
     "build:macos": "bun build --compile --minify --target=bun-darwin-x64 src/index.ts --outfile dist/mcp-cli-darwin-x64",
     "build:macos-arm": "bun build --compile --minify --target=bun-darwin-arm64 src/index.ts --outfile dist/mcp-cli-darwin-arm64",
     "build:all": "bun run build:linux && bun run build:linux-arm && bun run build:macos && bun run build:macos-arm",
+    "sign": "scripts/codesign.sh sign",
+    "sign:setup": "scripts/codesign.sh setup",
     "test": "bun test",
     "test:unit": "bun test ./tests/*.test.ts",
     "test:integration": "bun test --timeout 30000 tests/integration",

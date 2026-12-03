@@ -11,6 +11,7 @@
 - `MCP_STRICT_ENV` defaults to strict; missing `${VAR}` references in config fail unless set to `false`/`0`.
 - Useful env vars: `MCP_TIMEOUT`, `MCP_MAX_RETRIES`, `MCP_RETRY_DELAY`, `MCP_DAEMON_TIMEOUT`, `MCP_DEBUG`.
 - Use Bun scripts: `bun run dev`, `bun run build`, `bun test`, `bun test --timeout 30000 tests/integration`, `bun run typecheck`, `bun run lint`, `bun run lint:fix`, `bun run fmt`, `bun run fmt:check`.
+- macOS local builds: `bun run sign:setup` (once) creates a self-signed "mcp-cli local" identity; `bun run sign` signs `dist/mcp-cli` so Keychain grants survive rebuilds. Release binaries stay ad-hoc signed.
 - Oxc is the source of truth for style: `oxfmt` (`.oxfmtrc.json`: 2-space indent, single quotes, semicolons, ES5 trailing commas, 100 cols, sorted imports) and `oxlint` (`.oxlintrc.json`). Run `bun run fmt` and `bun run lint` after changes.
 - Integration tests need `npx` and `@modelcontextprotocol/server-filesystem`; they create a temp config and disable the daemon, except `tests/integration/daemon.test.ts`, which exercises a real daemon.
 - Build outputs go to `dist/`; do not treat them as source.

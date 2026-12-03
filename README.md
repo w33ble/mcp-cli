@@ -239,6 +239,23 @@ mcp-cli -c ~/.config/mcp/mcp_servers.json auth login notion
 Credentials use the operating system secure store when available, with a
 permission-restricted file fallback under `~/.config/mcp/oauth/`.
 
+On macOS, the Keychain ties each stored credential to the binary's code
+signature. Release binaries are ad-hoc signed, so every new version (and every
+local build) counts as a new app and asks for your login password once per
+OAuth server. If you build from source, sign builds with a stable local
+identity so "Always Allow" sticks:
+
+```bash
+bun run sign:setup   # once: creates the "mcp-cli local" code-signing identity
+bun run build
+bun run sign         # signs dist/mcp-cli
+```
+
+The first run of a newly signed binary prompts once more per server; choose
+"Always Allow" and later signed builds won't ask again. Set
+`MCP_CODESIGN_IDENTITY` to use a different certificate name. To remove the
+identity, delete the "mcp-cli local" certificate and key in Keychain Access.
+
 When a server needs authentication, `mcp-cli` and `mcp-cli grep` still list
 tools from every other server and show an `auth required` hint for the
 unauthenticated one. `call` and `info` exit with code 4.
