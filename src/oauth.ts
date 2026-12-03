@@ -25,7 +25,7 @@ let secureStoreDisabled = false;
 type SecretsApi = {
   get(options: { service: string; name: string }): Promise<string | null>;
   set(options: { service: string; name: string; value: string }): Promise<void>;
-  delete(options: { service: string; name: string }): Promise<void>;
+  delete(options: { service: string; name: string }): Promise<boolean>;
 };
 
 function secrets(): SecretsApi | undefined {
@@ -86,19 +86,24 @@ async function writeBundle(identity: string, bundle: CredentialBundle): Promise<
   await chmod(path, 0o600);
 }
 
-async function clearBundle(identity: string): Promise<void> {
+/** Returns whether any stored credentials existed. */
+async function clearBundle(identity: string): Promise<boolean> {
+  let cleared = false;
   const secureStore = secrets();
   if (secureStore) {
     try {
-      const existing = await secureStore.get({ service, name: identity });
-      if (existing !== null) {
-        await secureStore.delete({ service, name: identity });
-      }
+      cleared = await secureStore.delete({ service, name: identity });
     } catch {
       secureStoreDisabled = true;
     }
   }
-  await rm(credentialPath(identity), { force: true });
+  try {
+    await rm(credentialPath(identity));
+    cleared = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  return cleared;
 }
 
 export function authError(serverName: string): Error {
@@ -152,14 +157,17 @@ export function sanitizeOAuthLoginError(error: unknown): Error {
 class StoredOAuthProvider implements OAuthClientProvider {
   readonly clientMetadata: OAuthClientMetadata;
   state?: () => string;
+  // Loaded at most once: each OS secure store read can trigger a Keychain prompt.
   private bundle?: CredentialBundle;
 
   constructor(
     private readonly identity: string,
     private readonly serverName: string,
     readonly redirectUrl: string,
-    private readonly interactive: boolean
+    private readonly interactive: boolean,
+    bundle?: CredentialBundle
   ) {
+    this.bundle = bundle;
     this.clientMetadata = {
       client_name: 'mcp-cli',
       redirect_uris: [redirectUrl],
@@ -232,7 +240,8 @@ export async function createNonInteractiveOAuthProvider(
   configPath?: string
 ): Promise<OAuthClientProvider | undefined> {
   const identity = getOAuthIdentity(configPath, serverName, config);
-  const clientInformation = (await readBundle(identity))?.clientInformation;
+  const bundle = await readBundle(identity);
+  const clientInformation = bundle?.clientInformation;
   const redirectUrl = (
     clientInformation as OAuthClientInformationMixed & {
       redirect_uris?: string[];
@@ -241,7 +250,7 @@ export async function createNonInteractiveOAuthProvider(
   if (!redirectUrl) return undefined;
 
   // Refresh requests must use the redirect URI from dynamic registration.
-  return new StoredOAuthProvider(identity, serverName, redirectUrl, false);
+  return new StoredOAuthProvider(identity, serverName, redirectUrl, false, bundle);
 }
 
 function hasAuthorizationHeader(config: HttpServerConfig): boolean {
@@ -324,7 +333,7 @@ export async function login(
     const state = crypto.randomUUID();
     callback = createCallback(state);
     stage = 'discover and register OAuth client';
-    const provider = new StoredOAuthProvider(identity, serverName, callback.redirectUrl, true);
+    const provider = new StoredOAuthProvider(identity, serverName, callback.redirectUrl, true, {});
     provider.state = () => state;
     await auth(provider, { serverUrl: config.url });
     stage = 'wait for OAuth callback';
@@ -350,10 +359,7 @@ export async function logout(
   config: HttpServerConfig,
   configPath?: string
 ): Promise<boolean> {
-  const identity = getOAuthIdentity(configPath, serverName, config);
-  const existing = await readBundle(identity);
-  await clearBundle(identity);
-  return existing !== undefined;
+  return clearBundle(getOAuthIdentity(configPath, serverName, config));
 }
 
 export async function oauthStatus(
