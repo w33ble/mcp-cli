@@ -34,7 +34,6 @@ setup() {
     return
   fi
 
-  local work
   work=$(mktemp -d)
   chmod 700 "$work"
   trap 'rm -rf "$work"' EXIT
