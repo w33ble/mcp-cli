@@ -429,6 +429,7 @@ Examples:
 Environment Variables:
   MCP_NO_DAEMON=1        Disable connection caching (force fresh connections)
   MCP_DAEMON_TIMEOUT=N   Set daemon idle timeout in seconds (default: 60)
+  MCP_OAUTH_KEY_STORE=os|file  Where the OAuth master key lives (default: os if available)
 
 Config File:
   The CLI looks for mcp_servers.json in:

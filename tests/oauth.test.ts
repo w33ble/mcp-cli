@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { SdkErrorCode, SdkHttpError } from '@modelcontextprotocol/client';
 import { $ } from 'bun';
 
 import { createConfiguredFetch } from '../src/client';
+import { writeBundle } from '../src/credential-store';
 import { ErrorCode } from '../src/errors';
 import {
   createNonInteractiveOAuthProvider,
@@ -20,11 +21,39 @@ import {
 
 const config = { url: 'https://mcp.example.test/mcp' };
 const identity = getOAuthIdentity('/tmp/oauth-test', 'test', config);
-const credentialFile = join(homedir(), '.config', 'mcp', 'oauth', `${identity}.json`);
+const savedEnv = {
+  dir: process.env.MCP_OAUTH_DIR,
+  keyStore: process.env.MCP_OAUTH_KEY_STORE,
+};
+let oauthDir = '';
+let credentialFile = '';
+
+beforeAll(async () => {
+  oauthDir = await mkdtemp(join(tmpdir(), 'mcp-cli-oauth-'));
+  credentialFile = join(oauthDir, `${identity}.json`);
+  process.env.MCP_OAUTH_DIR = oauthDir;
+  process.env.MCP_OAUTH_KEY_STORE = 'file';
+});
+
+afterAll(async () => {
+  for (const [name, value] of [
+    ['MCP_OAUTH_DIR', savedEnv.dir],
+    ['MCP_OAUTH_KEY_STORE', savedEnv.keyStore],
+  ] as const) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  await rm(oauthDir, { recursive: true, force: true });
+});
 
 afterEach(async () => {
   await rm(credentialFile, { force: true });
 });
+
+async function writeLegacyCredentials(bundle: object): Promise<void> {
+  await mkdir(oauthDir, { recursive: true });
+  await writeFile(credentialFile, JSON.stringify(bundle));
+}
 
 describe('OAuth login', () => {
   test('completes against an authorization server that requires the iss callback parameter', async () => {
@@ -95,18 +124,12 @@ describe('OAuth login', () => {
 
 describe('OAuth', () => {
   test('uses the redirect URI stored by dynamic registration', async () => {
-    await mkdir(join(homedir(), '.config', 'mcp', 'oauth'), {
-      recursive: true,
+    await writeLegacyCredentials({
+      clientInformation: {
+        client_id: 'client-id',
+        redirect_uris: ['http://127.0.0.1:43821/oauth/callback'],
+      },
     });
-    await writeFile(
-      credentialFile,
-      JSON.stringify({
-        clientInformation: {
-          client_id: 'client-id',
-          redirect_uris: ['http://127.0.0.1:43821/oauth/callback'],
-        },
-      })
-    );
 
     const provider = await createNonInteractiveOAuthProvider('test', config, '/tmp/oauth-test');
 
@@ -117,20 +140,14 @@ describe('OAuth', () => {
   });
 
   test('invalidates only OAuth tokens when requested', async () => {
-    await mkdir(join(homedir(), '.config', 'mcp', 'oauth'), {
-      recursive: true,
+    await writeLegacyCredentials({
+      clientInformation: {
+        client_id: 'client-id',
+        redirect_uris: ['http://127.0.0.1:43821/oauth/callback'],
+      },
+      tokens: { access_token: 'access', token_type: 'bearer' },
+      codeVerifier: 'verifier',
     });
-    await writeFile(
-      credentialFile,
-      JSON.stringify({
-        clientInformation: {
-          client_id: 'client-id',
-          redirect_uris: ['http://127.0.0.1:43821/oauth/callback'],
-        },
-        tokens: { access_token: 'access', token_type: 'bearer' },
-        codeVerifier: 'verifier',
-      })
-    );
 
     const provider = await createNonInteractiveOAuthProvider('test', config, '/tmp/oauth-test');
     if (!provider?.invalidateCredentials) {
@@ -144,6 +161,41 @@ describe('OAuth', () => {
     });
     expect(await provider.tokens()).toBeUndefined();
     expect(await provider.codeVerifier()).toBe('verifier');
+  });
+
+  test('encrypts plaintext credentials from older versions on first read', async () => {
+    await writeLegacyCredentials({
+      clientInformation: {
+        client_id: 'client-id',
+        redirect_uris: ['http://127.0.0.1:43821/oauth/callback'],
+      },
+      tokens: { access_token: 'plaintext_access_token', token_type: 'bearer' },
+    });
+
+    const provider = await createNonInteractiveOAuthProvider('test', config, '/tmp/oauth-test');
+
+    expect(await provider?.tokens()).toMatchObject({ access_token: 'plaintext_access_token' });
+    const stored = await readFile(credentialFile, 'utf8');
+    expect(stored).not.toContain('plaintext_access_token');
+    expect(JSON.parse(stored)).toMatchObject({ version: 1, key: 'file', cipher: 'aes-256-gcm' });
+    expect(await oauthStatus('test', config, '/tmp/oauth-test')).toBe(true);
+  });
+
+  test("refuses to decrypt one server's credentials as another's", async () => {
+    await writeLegacyCredentials({ tokens: { access_token: 'access', token_type: 'bearer' } });
+    expect(await oauthStatus('test', config, '/tmp/oauth-test')).toBe(true);
+
+    const other = { url: 'https://other.example.test/mcp' };
+    const otherFile = join(oauthDir, `${getOAuthIdentity('/tmp/oauth-test', 'other', other)}.json`);
+    await copyFile(credentialFile, otherFile);
+
+    try {
+      await expect(oauthStatus('other', other, '/tmp/oauth-test')).rejects.toThrow(
+        'OAuth credential storage is corrupt'
+      );
+    } finally {
+      await rm(otherFile, { force: true });
+    }
   });
 
   test('turns an unauthorized response without stored OAuth credentials into an auth error', () => {
@@ -292,33 +344,23 @@ describe('OAuth token refresh', () => {
     const server = { url: `${base}/mcp` };
     const configDir = await mkdtemp(join(tmpdir(), 'mcp-cli-refresh-'));
     const configPath = join(configDir, 'mcp_servers.json');
-    const file = join(
-      homedir(),
-      '.config',
-      'mcp',
-      'oauth',
-      `${getOAuthIdentity(configPath, 'expired', server)}.json`
-    );
+    const expiredIdentity = getOAuthIdentity(configPath, 'expired', server);
 
     try {
       await writeFile(configPath, JSON.stringify({ mcpServers: { expired: server } }));
-      await mkdir(join(homedir(), '.config', 'mcp', 'oauth'), { recursive: true });
-      await writeFile(
-        file,
-        JSON.stringify({
-          // Issuer stamps matching the AS keep the SDK from re-saving before the refresh
-          clientInformation: {
-            client_id: 'client-id',
-            redirect_uris: ['http://127.0.0.1:43821/oauth/callback'],
-            issuer: base,
-          },
-          tokens: { access_token: 'old', token_type: 'bearer', refresh_token: 'old', issuer: base },
-        })
-      );
+      await writeBundle(expiredIdentity, {
+        // Issuer stamps matching the AS keep the SDK from re-saving before the refresh
+        clientInformation: {
+          client_id: 'client-id',
+          redirect_uris: ['http://127.0.0.1:43821/oauth/callback'],
+          issuer: base,
+        },
+        tokens: { access_token: 'old', token_type: 'bearer', refresh_token: 'old', issuer: base },
+      });
 
       const cli = join(import.meta.dir, '..', 'src', 'index.ts');
       const result =
-        await $`MCP_NO_DAEMON=1 MCP_MAX_RETRIES=0 bun run ${cli} -c ${configPath} info expired`
+        await $`MCP_NO_DAEMON=1 MCP_MAX_RETRIES=0 MCP_OAUTH_DIR=${oauthDir} MCP_OAUTH_KEY_STORE=file bun run ${cli} -c ${configPath} info expired`
           .quiet()
           .nothrow();
 
@@ -328,7 +370,7 @@ describe('OAuth token refresh', () => {
       );
     } finally {
       as.stop(true);
-      await rm(file, { force: true });
+      await rm(join(oauthDir, `${expiredIdentity}.json`), { force: true });
       await rm(configDir, { recursive: true, force: true });
     }
   });

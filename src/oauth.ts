@@ -1,7 +1,3 @@
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-
 import { auth } from '@modelcontextprotocol/client';
 import type {
   OAuthClientProvider,
@@ -11,100 +7,8 @@ import type {
 } from '@modelcontextprotocol/client';
 
 import { type HttpServerConfig, getCredentialIdentity } from './config.js';
+import { type CredentialBundle, clearBundle, readBundle, writeBundle } from './credential-store.js';
 import { ErrorCode, formatCliError } from './errors.js';
-
-interface CredentialBundle {
-  clientInformation?: OAuthClientInformationMixed;
-  tokens?: OAuthTokens;
-  codeVerifier?: string;
-}
-
-const service = 'mcp-cli.oauth';
-let secureStoreDisabled = false;
-
-type SecretsApi = {
-  get(options: { service: string; name: string }): Promise<string | null>;
-  set(options: { service: string; name: string; value: string }): Promise<void>;
-  delete(options: { service: string; name: string }): Promise<boolean>;
-};
-
-function secrets(): SecretsApi | undefined {
-  if (secureStoreDisabled) return undefined;
-  return (Bun as unknown as { secrets?: SecretsApi }).secrets;
-}
-
-function credentialPath(identity: string): string {
-  return join(homedir(), '.config', 'mcp', 'oauth', `${identity}.json`);
-}
-
-async function readBundle(identity: string): Promise<CredentialBundle | undefined> {
-  const secureStore = secrets();
-  if (secureStore) {
-    try {
-      const raw = await secureStore.get({ service, name: identity });
-      if (raw) return JSON.parse(raw) as CredentialBundle;
-    } catch {
-      // Headless systems commonly do not have a usable OS credential store.
-      secureStoreDisabled = true;
-    }
-  }
-  try {
-    const raw = await readFile(credentialPath(identity), 'utf8');
-    const bundle = JSON.parse(raw) as CredentialBundle;
-    if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
-      throw new Error('invalid credential bundle');
-    }
-    return bundle;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    // oxlint-disable-next-line eslint/preserve-caught-error -- parse errors can echo credential file contents (tokens)
-    throw new Error('OAuth credential storage is corrupt; run auth login again');
-  }
-}
-
-async function writeBundle(identity: string, bundle: CredentialBundle): Promise<void> {
-  const raw = JSON.stringify(bundle);
-  const path = credentialPath(identity);
-  const secureStore = secrets();
-  if (secureStore) {
-    try {
-      await secureStore.set({ service, name: identity, value: raw });
-      await rm(path, { force: true });
-      return;
-    } catch {
-      // Headless systems commonly do not have a usable OS credential store.
-      secureStoreDisabled = true;
-    }
-  }
-
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await chmod(dirname(path), 0o700);
-  const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  await writeFile(temp, raw, { mode: 0o600 });
-  await chmod(temp, 0o600);
-  await rename(temp, path);
-  await chmod(path, 0o600);
-}
-
-/** Returns whether any stored credentials existed. */
-async function clearBundle(identity: string): Promise<boolean> {
-  let cleared = false;
-  const secureStore = secrets();
-  if (secureStore) {
-    try {
-      cleared = await secureStore.delete({ service, name: identity });
-    } catch {
-      secureStoreDisabled = true;
-    }
-  }
-  try {
-    await rm(credentialPath(identity));
-    cleared = true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-  return cleared;
-}
 
 export function authError(serverName: string): Error {
   const error = new Error(

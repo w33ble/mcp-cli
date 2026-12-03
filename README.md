@@ -236,14 +236,23 @@ Use the same config option for authentication that you use for other commands:
 mcp-cli -c ~/.config/mcp/mcp_servers.json auth login notion
 ```
 
-Credentials use the operating system secure store when available, with a
-permission-restricted file fallback under `~/.config/mcp/oauth/`.
+Credentials are stored in one file per server under `~/.config/mcp/oauth/`,
+encrypted with AES-256-GCM. The files only hold ciphertext; the single master
+key that decrypts them lives in the operating system secure store (macOS
+Keychain, libsecret, Windows Credential Manager), so a Keychain prompt appears
+at most once per process instead of once per server. Each file records which
+key store holds its key. Systems without a secure store (or with
+`MCP_OAUTH_KEY_STORE=file`) keep the master key in
+`~/.config/mcp/oauth/master.key` instead, which protects credentials no better
+than file permissions.
 
-On macOS, the Keychain ties each stored credential to the binary's code
-signature. Release binaries are ad-hoc signed, so every new version (and every
-local build) counts as a new app and asks for your login password once per
-OAuth server. If you build from source, sign builds with a stable local
-identity so "Always Allow" sticks:
+Credentials saved by earlier versions (one secure store item or plaintext file
+per server) are encrypted into the new format the first time they are read.
+
+On macOS, the Keychain ties the master key to the binary's code signature.
+Release binaries are ad-hoc signed, so every new version (and every local build)
+counts as a new app and asks for your login password again. If you build from
+source, sign builds with a stable local identity so "Always Allow" sticks:
 
 ```bash
 bun run sign:setup   # once: creates the "mcp-cli local" code-signing identity
@@ -251,8 +260,8 @@ bun run build
 bun run sign         # signs dist/mcp-cli
 ```
 
-The first run of a newly signed binary prompts once more per server; choose
-"Always Allow" and later signed builds won't ask again. Set
+The first run of a newly signed binary prompts once more; choose "Always Allow"
+and later signed builds won't ask again. Set
 `MCP_CODESIGN_IDENTITY` to use a different certificate name. To remove the
 identity, delete the "mcp-cli local" certificate and key in Keychain Access.
 
@@ -468,18 +477,20 @@ An existing local `./mcp_servers.json` takes precedence over the home config.
 
 ### Environment Variables
 
-| Variable             | Description                                          | Default         |
-| -------------------- | ---------------------------------------------------- | --------------- |
-| `MCP_CONFIG_PATH`    | Path to config file                                  | (none)          |
-| `MCP_DEBUG`          | Enable debug output                                  | `false`         |
-| `NO_COLOR`           | Disable colored output                               | (unset)         |
-| `MCP_TIMEOUT`        | Request timeout (seconds)                            | `1800` (30 min) |
-| `MCP_CONCURRENCY`    | Servers processed in parallel (not a limit on total) | `5`             |
-| `MCP_MAX_RETRIES`    | Retry attempts for transient errors (0 = disable)    | `3`             |
-| `MCP_RETRY_DELAY`    | Base retry delay (milliseconds)                      | `1000`          |
-| `MCP_STRICT_ENV`     | Error on missing `${VAR}` in config                  | `true`          |
-| `MCP_NO_DAEMON`      | Disable connection caching (force fresh connections) | `false`         |
-| `MCP_DAEMON_TIMEOUT` | Idle timeout for cached connections (seconds)        | `60`            |
+| Variable              | Description                                          | Default               |
+| --------------------- | ---------------------------------------------------- | --------------------- |
+| `MCP_CONFIG_PATH`     | Path to config file                                  | (none)                |
+| `MCP_DEBUG`           | Enable debug output                                  | `false`               |
+| `NO_COLOR`            | Disable colored output                               | (unset)               |
+| `MCP_TIMEOUT`         | Request timeout (seconds)                            | `1800` (30 min)       |
+| `MCP_CONCURRENCY`     | Servers processed in parallel (not a limit on total) | `5`                   |
+| `MCP_MAX_RETRIES`     | Retry attempts for transient errors (0 = disable)    | `3`                   |
+| `MCP_RETRY_DELAY`     | Base retry delay (milliseconds)                      | `1000`                |
+| `MCP_STRICT_ENV`      | Error on missing `${VAR}` in config                  | `true`                |
+| `MCP_NO_DAEMON`       | Disable connection caching (force fresh connections) | `false`               |
+| `MCP_DAEMON_TIMEOUT`  | Idle timeout for cached connections (seconds)        | `60`                  |
+| `MCP_OAUTH_KEY_STORE` | Where the OAuth master key lives: `os` or `file`     | `os` if available     |
+| `MCP_OAUTH_DIR`       | Directory for encrypted OAuth credential files       | `~/.config/mcp/oauth` |
 
 ## Using with AI Agents
 
