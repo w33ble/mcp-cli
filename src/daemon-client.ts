@@ -17,7 +17,9 @@ import {
   getSocketPath,
   getTimeoutMs,
 } from './config.js';
+import { masterKeyHandoff } from './credential-store.js';
 import {
+  type DaemonPayload,
   type DaemonError,
   type DaemonRequest,
   type DaemonResponse,
@@ -209,13 +211,15 @@ async function spawnDaemon(
   const daemonScript = join(import.meta.dir, 'daemon.ts');
   const entry = existsSync(daemonScript) ? ['run', daemonScript] : [];
 
-  // Config carries resolved secrets; send via stdin so it never appears in argv (ps)
-  const configJson = JSON.stringify(config);
+  // Config carries resolved secrets and the master key comes from the OS store (which may
+  // prompt): load it here, once per CLI process, and send both via stdin, never argv (ps)
+  const masterKey = 'url' in config ? await masterKeyHandoff(namespace) : undefined;
+  const payload: DaemonPayload = { config, masterKey };
 
   // Spawn detached process
   const proc = Bun.spawn({
     cmd: [process.execPath, ...entry, '--daemon', serverName, namespace, configPath ?? ''],
-    stdin: new Blob([configJson]),
+    stdin: new Blob([JSON.stringify(payload)]),
     stdout: 'pipe',
     stderr: 'pipe',
     env: { ...process.env },

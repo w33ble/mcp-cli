@@ -99,28 +99,38 @@ function fromBase64(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(Buffer.from(value, 'base64'));
 }
 
-// One read per key store per process; a rejected read (a denied prompt) is cached too.
-const masterKeys = new Map<KeyStoreName, Promise<CryptoKey | undefined>>();
+interface MasterKey {
+  /** Base64, as held by the key store; handed to daemons so they never prompt. */
+  value: string;
+  key: CryptoKey;
+}
 
-function loadKey(store: KeyStoreName): Promise<CryptoKey | undefined> {
+async function importMasterKey(value: string): Promise<MasterKey> {
+  return { value, key: await importKey(fromBase64(value)) };
+}
+
+// One read per key store per process; a rejected read (a denied prompt) is cached too.
+const masterKeys = new Map<KeyStoreName, Promise<MasterKey | undefined>>();
+
+function loadKey(store: KeyStoreName): Promise<MasterKey | undefined> {
   let pending = masterKeys.get(store);
   if (!pending) {
-    pending = keyStores[store].read().then((raw) => (raw ? importKey(fromBase64(raw)) : undefined));
+    pending = keyStores[store].read().then((raw) => (raw ? importMasterKey(raw) : undefined));
     masterKeys.set(store, pending);
   }
   return pending;
 }
 
-async function createKey(store: KeyStoreName): Promise<CryptoKey> {
-  const raw = crypto.getRandomValues(new Uint8Array(32));
-  await keyStores[store].write(Buffer.from(raw).toString('base64'));
-  return importKey(raw);
+async function createKey(store: KeyStoreName): Promise<MasterKey> {
+  const value = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  await keyStores[store].write(value);
+  return importMasterKey(value);
 }
 
 async function loadOrCreateKey(store: KeyStoreName): Promise<CryptoKey> {
   const pending = loadKey(store);
-  const key = await pending;
-  if (key) return key;
+  const masterKey = await pending;
+  if (masterKey) return masterKey.key;
   // Concurrent callers that found no key share whichever key the first one creates.
   if (masterKeys.get(store) === pending) masterKeys.set(store, createKey(store));
   return loadOrCreateKey(store);
@@ -173,8 +183,8 @@ function isEncryptedCredentials(
 }
 
 async function decrypt(identity: string, stored: EncryptedCredentials): Promise<CredentialBundle> {
-  const key = await loadKey(stored.key);
-  if (!key) {
+  const masterKey = await loadKey(stored.key);
+  if (!masterKey) {
     throw new Error(
       `OAuth encryption key is missing from the ${stored.key} key store; run auth login again`
     );
@@ -182,7 +192,7 @@ async function decrypt(identity: string, stored: EncryptedCredentials): Promise<
   try {
     const plaintext = await crypto.subtle.decrypt(
       aesParams(identity, fromBase64(stored.iv)),
-      key,
+      masterKey.key,
       fromBase64(stored.ciphertext)
     );
     return JSON.parse(new TextDecoder().decode(plaintext)) as CredentialBundle;
@@ -267,4 +277,36 @@ export async function clearBundle(identity: string): Promise<boolean> {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
   return cleared;
+}
+
+/** The master key a child daemon needs for one server's credentials. */
+export interface MasterKeyHandoff {
+  store: KeyStoreName;
+  value: string;
+}
+
+/**
+ * Loads the master key for `identity`'s stored credentials so a daemon can be
+ * handed it: each daemon is its own process, and an OS store read there would
+ * prompt again. Undefined when nothing encrypted is stored for `identity`.
+ */
+export async function masterKeyHandoff(identity: string): Promise<MasterKeyHandoff | undefined> {
+  const raw = await readOptionalFile(credentialPath(identity));
+  if (raw === null) return undefined;
+
+  let stored: unknown;
+  try {
+    stored = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(stored) || !isEncryptedCredentials(stored)) return undefined;
+
+  const masterKey = await loadKey(stored.key);
+  return masterKey && { store: stored.key, value: masterKey.value };
+}
+
+/** Seeds this process's key cache with a key handed over by the parent CLI. */
+export function adoptMasterKey({ store, value }: MasterKeyHandoff): void {
+  masterKeys.set(store, importMasterKey(value));
 }

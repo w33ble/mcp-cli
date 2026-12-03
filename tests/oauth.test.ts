@@ -7,7 +7,7 @@ import { SdkErrorCode, SdkHttpError } from '@modelcontextprotocol/client';
 import { $ } from 'bun';
 
 import { createConfiguredFetch } from '../src/client';
-import { writeBundle } from '../src/credential-store';
+import { masterKeyHandoff, writeBundle } from '../src/credential-store';
 import { ErrorCode } from '../src/errors';
 import {
   createNonInteractiveOAuthProvider,
@@ -195,6 +195,38 @@ describe('OAuth', () => {
       );
     } finally {
       await rm(otherFile, { force: true });
+    }
+  });
+
+  test('a daemon decrypts with only the key handed over by the CLI', async () => {
+    await writeBundle(identity, { tokens: { access_token: 'handed_over', token_type: 'bearer' } });
+    const handoff = await masterKeyHandoff(identity);
+    expect(handoff?.store).toBe('file');
+
+    // The daemon's credential dir has the encrypted file but no master key to read
+    const daemonDir = await mkdtemp(join(tmpdir(), 'mcp-cli-daemon-oauth-'));
+    await copyFile(credentialFile, join(daemonDir, `${identity}.json`));
+    const store = join(import.meta.dir, '..', 'src', 'credential-store.ts');
+    const script = `
+      import { adoptMasterKey, readBundle } from ${JSON.stringify(store)};
+      adoptMasterKey(JSON.parse(await Bun.stdin.text()));
+      console.log((await readBundle(${JSON.stringify(identity)}))?.tokens?.access_token);
+    `;
+
+    try {
+      const daemon = Bun.spawn({
+        cmd: [process.execPath, '-e', script],
+        stdin: new Blob([JSON.stringify(handoff)]),
+        env: { ...process.env, MCP_OAUTH_DIR: daemonDir, MCP_OAUTH_KEY_STORE: 'file' },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+
+      expect(await daemon.exited).toBe(0);
+      expect((await new Response(daemon.stdout).text()).trim()).toBe('handed_over');
+      expect(await Bun.file(join(daemonDir, 'master.key')).exists()).toBe(false);
+    } finally {
+      await rm(daemonDir, { recursive: true, force: true });
     }
   });
 

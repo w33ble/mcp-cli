@@ -17,6 +17,7 @@ import {
   ensureSocketDir,
   getSocketPath,
 } from './config.js';
+import { type MasterKeyHandoff, adoptMasterKey } from './credential-store.js';
 import {
   type Skill,
   type SkillVerificationDetails,
@@ -507,26 +508,34 @@ export async function runDaemon(
 }
 
 // ============================================================================
-// Entry point: `--daemon <serverName> [namespace] [configPath]`, config JSON on stdin
+// Entry point: `--daemon <serverName> [namespace] [configPath]`, DaemonPayload JSON on stdin
 // ============================================================================
+
+/** What the parent CLI sends a new daemon on stdin. */
+export interface DaemonPayload {
+  config: ServerConfig;
+  /** HTTP servers with stored OAuth credentials: the key that decrypts them. */
+  masterKey?: MasterKeyHandoff;
+}
 
 export async function runDaemonFromArgs(args: string[]): Promise<void> {
   const [serverName, namespace, configPath] = args;
 
   if (!serverName) {
-    console.error('Usage: --daemon <serverName> [namespace] [configPath] < configJson');
+    console.error('Usage: --daemon <serverName> [namespace] [configPath] < payloadJson');
     process.exit(1);
   }
 
-  let config: ServerConfig;
+  let payload: DaemonPayload;
   try {
-    config = JSON.parse(await Bun.stdin.text());
+    payload = JSON.parse(await Bun.stdin.text());
   } catch {
-    console.error('Invalid config JSON on stdin');
+    console.error('Invalid daemon payload JSON on stdin');
     process.exit(1);
   }
 
-  await runDaemon(serverName, config, namespace, configPath);
+  if (payload.masterKey) adoptMasterKey(payload.masterKey);
+  await runDaemon(serverName, payload.config, namespace, configPath);
 }
 
 // Source runs spawn this file directly; compiled binaries route `--daemon` through src/index.ts
