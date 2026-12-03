@@ -145,7 +145,8 @@ export function formatServerDetails(
   config: ServerConfig,
   tools: ToolInfo[],
   withDescriptions = false,
-  instructions?: string
+  instructions?: string,
+  skillCount?: number
 ): string {
   const lines: string[] = [];
 
@@ -158,6 +159,12 @@ export function formatServerDetails(
     lines.push(`${color('Transport:', colors.bold)} stdio`);
     lines.push(
       `${color('Command:', colors.bold)} ${config.command} ${(config.args || []).join(' ')}`
+    );
+  }
+
+  if (skillCount !== undefined) {
+    lines.push(
+      `${color('Skills:', colors.bold)} ${skillCount} ${color(`(mcp-cli skills ${serverName})`, colors.dim)}`
     );
   }
 

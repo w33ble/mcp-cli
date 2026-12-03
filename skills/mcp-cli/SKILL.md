@@ -3,7 +3,7 @@ name: mcp-cli
 description: |
   Interface for MCP (Model Context Protocol) servers through the `mcp-cli` command. Use when you need to interact with external tools, APIs, or data sources through MCP servers; run `mcp-cli` to see what is available.
 metadata:
-  version: '1.2.0'
+  version: '1.2.1'
 ---
 
 # MCP-CLI
@@ -38,7 +38,7 @@ When asked to use this skill, run `mcp-cli` first to see which servers and tools
 
 ## Server skills
 
-Some servers publish skills (MCP Skills extension). `mcp-cli` shows `Skills: N` under those servers. Treat a server skill like a local `SKILL.md`: read it when its description matches the task, then read only the supporting files it points to.
+Some servers publish skills (MCP Skills extension). `mcp-cli` shows `Skills: N` under those servers, and `mcp-cli info <server>` shows it too. Treat a server skill like a local `SKILL.md`: read it when its description matches the task, then read only the supporting files it points to.
 
 1. **List**: `mcp-cli skills <server>` → name, description, `SKILL.md` URI, file count
 2. **Read**: `mcp-cli skill <server> <name>` → the skill's `SKILL.md`

@@ -273,8 +273,9 @@ unauthenticated one. `call` and `info` exit with code 4.
 
 Servers that implement the MCP Skills extension
 ([SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension))
-publish skills as resources. `mcp-cli` shows a `Skills: N` line for those
-servers, and reads skills the same way an agent reads local `SKILL.md` files:
+publish skills as resources. `mcp-cli` and `mcp-cli info <server>` show a
+`Skills: N` line for those servers, and `mcp-cli` reads skills the same way an
+agent reads local `SKILL.md` files:
 
 ```bash
 # Skills from every server that publishes them

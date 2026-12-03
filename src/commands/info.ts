@@ -2,7 +2,7 @@
  * Info command - Show server or tool details
  */
 
-import { type McpConnection, getConnection, safeClose } from '../client.js';
+import { type McpConnection, countSkills, getConnection, safeClose } from '../client.js';
 import {
   type McpServersConfig,
   type ServerConfig,
@@ -83,10 +83,18 @@ export async function infoCommand(options: InfoOptions): Promise<void> {
       // Show server details
       const tools = await connection.listTools();
       const instructions = await connection.getInstructions();
+      const skillCount = await countSkills(serverName, connection);
 
       // Human-readable output
       console.log(
-        formatServerDetails(serverName, serverConfig, tools, options.withDescriptions, instructions)
+        formatServerDetails(
+          serverName,
+          serverConfig,
+          tools,
+          options.withDescriptions,
+          instructions,
+          skillCount
+        )
       );
     }
   } catch (error) {

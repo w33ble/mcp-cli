@@ -116,6 +116,18 @@ describe('skills', () => {
         expect(result.stderr).toContain('SKILL_VERIFICATION_FAILED');
         expect(result.stderr).toContain('digest');
       }, 60000);
+
+      test('info shows the skill count only for skills servers', async () => {
+        const skills = await run(['info', 'skills'], daemon);
+        expectDaemon(skills, daemon);
+        expect(skills.exitCode).toBe(0);
+        expect(skills.stdout).toContain('Skills: 6 (mcp-cli skills skills)');
+
+        const plain = await run(['info', 'plain'], daemon);
+        expect(plain.exitCode).toBe(0);
+        expect(plain.stdout).toContain('Server: plain');
+        expect(plain.stdout).not.toContain('Skills:');
+      }, 60000);
     });
   }
 

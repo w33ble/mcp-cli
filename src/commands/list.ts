@@ -5,6 +5,7 @@
 import {
   type McpConnection,
   type ToolInfo,
+  countSkills,
   debug,
   getConcurrencyLimit,
   getConnection,
@@ -60,22 +61,6 @@ async function fetchServerTools(
     if (connection) {
       await safeClose(connection.close);
     }
-  }
-}
-
-/**
- * Listed skill count; metadata only, no skill content is fetched
- */
-async function countSkills(
-  serverName: string,
-  connection: McpConnection
-): Promise<number | undefined> {
-  try {
-    const catalog = await connection.listSkills();
-    return catalog.supported ? catalog.skills.length : undefined;
-  } catch (error) {
-    debug(`${serverName}: skills/list failed - ${(error as Error).message}`);
-    return undefined;
   }
 }
 

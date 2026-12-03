@@ -226,6 +226,23 @@ export async function safeClose(close: () => Promise<void>): Promise<void> {
 }
 
 /**
+ * Listed skill count, or undefined when the server doesn't advertise skills;
+ * metadata only, no skill content is fetched
+ */
+export async function countSkills(
+  serverName: string,
+  connection: McpConnection
+): Promise<number | undefined> {
+  try {
+    const catalog = await connection.listSkills();
+    return catalog.supported ? catalog.skills.length : undefined;
+  } catch (error) {
+    debug(`${serverName}: skills/list failed - ${(error as Error).message}`);
+    return undefined;
+  }
+}
+
+/**
  * Connect to an MCP server with retry logic
  * Captures stderr from stdio servers to include in error messages
  */
