@@ -1,7 +1,7 @@
 # AGENTS.md
 
 - Repo is a Bun/TypeScript CLI; `src/index.ts` is the entrypoint and `src/commands/*` hold the subcommands.
-- Bun version is pinned in two places: `mise.toml` (`[tools] bun`, exact) and `package.json` `engines.bun` (`~x.y.z`). Change both together, along with the Bun prerequisite in `README.md`. CI and release workflows read `engines.bun` via `setup-bun`'s `bun-version-file: package.json`.
+- Bun version is pinned in two places: `mise.toml` (`[tools] bun`, minor line like `1.4`, so mise installs the latest patch) and `package.json` `engines.bun` (`^x.y.z`). Change both together, along with the Bun prerequisite in `README.md`. CI and release workflows read `engines.bun` via `setup-bun`'s `bun-version-file: package.json`.
 - `src/client.ts` handles server connections and daemon fallback; `src/daemon.ts` is the background socket daemon.
 - MCP SDK is `@modelcontextprotocol/client` (v2); only `src/client.ts`, `src/oauth.ts` and `src/skills.ts` import it. `src/skills.ts` wraps the SDK's `ext/skills` `SkillsClient` (SEP-2640), which does all skill verification. Keep the default (legacy) `versionNegotiation`: `'auto'` adds a probe round trip, which the SDK advises against for spawn-per-invocation CLIs.
 - Config search order is: `-c/--config` or `MCP_CONFIG_PATH`, then `./mcp_servers.json`, `~/.mcp_servers.json`, `~/.config/mcp/mcp_servers.json`.
