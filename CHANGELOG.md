@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-10
+
+### Fixed
+
+- **One Keychain prompt per run, even right after an upgrade** - Connection daemons could still read the master key from the OS secure store themselves, so the first run of a new release on macOS could open a Keychain dialog for each daemon at once (8 in one report). Daemons now only use the key handed over by the `mcp-cli` command that starts them and never touch the secure store, so a single run asks at most once. Credentials from versions before 0.7.0 are migrated by that command before any daemon starts. Daemons started by 0.7.0 keep running the old code until they go idle, so run `pkill -f "mcp-cli --daemon"` once after upgrading
+
 ## [0.7.0] - 2026-12-10
 
 ### Added
