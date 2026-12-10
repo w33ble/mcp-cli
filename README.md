@@ -241,8 +241,9 @@ encrypted with AES-256-GCM. The files only hold ciphertext; the single master
 key that decrypts them lives in the operating system secure store (macOS
 Keychain, libsecret, Windows Credential Manager), so a Keychain prompt appears
 at most once per `mcp-cli` run instead of once per server; background daemons
-receive the key from the command that starts them. Each file records which
-key store holds its key. Systems without a secure store (or with
+only use the key handed over by the command that starts them and never read the
+secure store themselves. Each file records which key store holds its key.
+Systems without a secure store (or with
 `MCP_OAUTH_KEY_STORE=file`) keep the master key in
 `~/.config/mcp/oauth/master.key` instead, which protects credentials no better
 than file permissions.

@@ -208,8 +208,8 @@ describe('OAuth', () => {
     await copyFile(credentialFile, join(daemonDir, `${identity}.json`));
     const store = join(import.meta.dir, '..', 'src', 'credential-store.ts');
     const script = `
-      import { adoptMasterKey, readBundle } from ${JSON.stringify(store)};
-      adoptMasterKey(JSON.parse(await Bun.stdin.text()));
+      import { readBundle, useHandedOverKey } from ${JSON.stringify(store)};
+      useHandedOverKey(JSON.parse(await Bun.stdin.text()));
       console.log((await readBundle(${JSON.stringify(identity)}))?.tokens?.access_token);
     `;
 
@@ -225,6 +225,51 @@ describe('OAuth', () => {
       expect(await daemon.exited).toBe(0);
       expect((await new Response(daemon.stdout).text()).trim()).toBe('handed_over');
       expect(await Bun.file(join(daemonDir, 'master.key')).exists()).toBe(false);
+    } finally {
+      await rm(daemonDir, { recursive: true, force: true });
+    }
+  });
+
+  test('a daemon without a handed-over key never reads the OS secure store', async () => {
+    // Encrypted with an OS store key the CLI did not hand over; a read here would prompt
+    const daemonDir = await mkdtemp(join(tmpdir(), 'mcp-cli-daemon-oauth-'));
+    await writeFile(
+      join(daemonDir, `${identity}.json`),
+      JSON.stringify({
+        version: 1,
+        key: 'os',
+        cipher: 'aes-256-gcm',
+        iv: 'AA==',
+        ciphertext: 'AA==',
+      })
+    );
+    const store = join(import.meta.dir, '..', 'src', 'credential-store.ts');
+    const script = `
+      import { readBundle, useHandedOverKey } from ${JSON.stringify(store)};
+      let reads = 0;
+      Object.defineProperty(Bun, 'secrets', {
+        value: { get: async () => (reads++, 'c2VjcmV0'), set: async () => {}, delete: async () => false },
+      });
+      useHandedOverKey(undefined);
+      const stored = await readBundle(${JSON.stringify(identity)}).catch((error) => error.message);
+      const legacy = await readBundle('no-credentials-file');
+      console.log(JSON.stringify({ stored, legacy: legacy ?? null, reads }));
+    `;
+
+    try {
+      const daemon = Bun.spawn({
+        cmd: [process.execPath, '-e', script],
+        env: { ...process.env, MCP_OAUTH_DIR: daemonDir, MCP_OAUTH_KEY_STORE: 'os' },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+
+      expect(await daemon.exited).toBe(0);
+      expect(JSON.parse(await new Response(daemon.stdout).text())).toEqual({
+        stored: 'OAuth encryption key was not handed to this daemon',
+        legacy: null,
+        reads: 0,
+      });
     } finally {
       await rm(daemonDir, { recursive: true, force: true });
     }

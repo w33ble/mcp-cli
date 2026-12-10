@@ -17,7 +17,7 @@ import {
   ensureSocketDir,
   getSocketPath,
 } from './config.js';
-import { type MasterKeyHandoff, adoptMasterKey } from './credential-store.js';
+import { type MasterKeyHandoff, useHandedOverKey } from './credential-store.js';
 import {
   type Skill,
   type SkillVerificationDetails,
@@ -534,7 +534,7 @@ export async function runDaemonFromArgs(args: string[]): Promise<void> {
     process.exit(1);
   }
 
-  if (payload.masterKey) adoptMasterKey(payload.masterKey);
+  useHandedOverKey(payload.masterKey);
   await runDaemon(serverName, payload.config, namespace, configPath);
 }
 

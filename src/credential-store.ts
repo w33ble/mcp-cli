@@ -112,12 +112,20 @@ async function importMasterKey(value: string): Promise<MasterKey> {
 // One read per key store per process; a rejected read (a denied prompt) is cached too.
 const masterKeys = new Map<KeyStoreName, Promise<MasterKey | undefined>>();
 
+// Daemons run with only the key their CLI handed over: an OS store read there is one more prompt.
+let osStoreReadable = true;
+
 function loadKey(store: KeyStoreName): Promise<MasterKey | undefined> {
   let pending = masterKeys.get(store);
   if (!pending) {
+    if (store === 'os' && !osStoreReadable) {
+      return Promise.reject(new Error('OAuth encryption key was not handed to this daemon'));
+    }
+
     pending = keyStores[store].read().then((raw) => (raw ? importMasterKey(raw) : undefined));
     masterKeys.set(store, pending);
   }
+
   return pending;
 }
 
@@ -208,7 +216,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 /** Moves credentials stored before encryption at rest (one OS store item per server) into a file. */
 async function migrateOsItem(identity: string): Promise<CredentialBundle | undefined> {
-  if (!useOsStore()) return undefined;
+  if (!useOsStore() || !osStoreReadable) return undefined;
   let raw: string | null;
   try {
     raw = await Bun.secrets.get({ service, name: identity });
@@ -291,7 +299,11 @@ export interface MasterKeyHandoff {
  * prompt again. Undefined when nothing encrypted is stored for `identity`.
  */
 export async function masterKeyHandoff(identity: string): Promise<MasterKeyHandoff | undefined> {
-  const raw = await readOptionalFile(credentialPath(identity));
+  let raw = await readOptionalFile(credentialPath(identity));
+  // Daemons never read the OS store, so legacy per-server items are migrated here
+  if (raw === null && (await migrateOsItem(identity))) {
+    raw = await readOptionalFile(credentialPath(identity));
+  }
   if (raw === null) return undefined;
 
   let stored: unknown;
@@ -306,7 +318,11 @@ export async function masterKeyHandoff(identity: string): Promise<MasterKeyHando
   return masterKey && { store: stored.key, value: masterKey.value };
 }
 
-/** Seeds this process's key cache with a key handed over by the parent CLI. */
-export function adoptMasterKey({ store, value }: MasterKeyHandoff): void {
-  masterKeys.set(store, importMasterKey(value));
+/**
+ * Daemon startup: seeds the key cache with the key the parent CLI handed over
+ * (if any) and never reads the OS store, so only the CLI can trigger a prompt.
+ */
+export function useHandedOverKey(handoff: MasterKeyHandoff | undefined): void {
+  osStoreReadable = false;
+  if (handoff) masterKeys.set(handoff.store, importMasterKey(handoff.value));
 }
