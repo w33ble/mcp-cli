@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
+### Added
+
+- **`info <server>` shows the skill count** - Servers that publish skills get a `Skills: N (mcp-cli skills <server>)` line under the transport details. Previously the count only appeared in the plain `mcp-cli` server list
+- **Stable code signature for local macOS builds** - `bun run sign:setup` creates a self-signed "mcp-cli local" certificate in the login keychain once, and `bun run sign` re-signs `dist/mcp-cli` with it, so Keychain "Always Allow" grants survive rebuilds. `MCP_CODESIGN_IDENTITY` overrides the certificate name. Install a signed build by copying it to a temp name and then `mv`; copying over the existing binary makes macOS kill it on launch. Release binaries are still ad-hoc signed
+
+### Changed
+
+- **OAuth credentials are encrypted with one master key** - Credentials are stored as one AES-256-GCM file per server under `~/.config/mcp/oauth` (override with `MCP_OAUTH_DIR`). The master key lives in the OS secure store (macOS Keychain, libsecret, Windows Credential Manager), or in `master.key` (mode `0600`) with `MCP_OAUTH_KEY_STORE=file`. The secure store is read at most once per `mcp-cli` run and the CLI hands the key to the daemons it starts, so N OAuth servers mean one Keychain prompt instead of up to two per server. Per-server Keychain items and plaintext files from earlier versions are migrated on first read. Daemons started by 0.6.0 keep running the old code until they go idle, so run `pkill -f "mcp-cli --daemon"` once after upgrading
+
+### Fixed
+
+- **SDK OAuth warnings name the server** - Warnings such as `[mcp-sdk] Could not refresh OAuth tokens` now read `[mcp-sdk:<server>] …`, so with several OAuth servers configured you can tell whose token failed
+
+### Security
+
+- **A denied Keychain prompt no longer stores credentials in plaintext** - Any secure-store error, including clicking Deny, used to silently switch to unencrypted credential files. The file key store is now used only when no OS secure store exists (`ERR_SECRETS_PLATFORM_ERROR`, which on Linux covers every libsecret failure), and credential files are always encrypted. Each file is bound to its server, so a file copied to another server's name fails to decrypt
+
 ## [0.6.0] - 2026-12-02
 
 ### Added
